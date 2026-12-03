@@ -204,3 +204,25 @@ test('a failed asset insert cannot return success or expose provider data', asyn
   assert.deepEqual(await response.json(), { error: 'Internal server error' });
   assert.equal(calls.length, 1);
 });
+
+test('education logo upload preserves transparent PNG and WebP pixels and metadata', async (t) => {
+  const { request, calls, documents } = await fixture(t);
+  for (const format of ['png', 'webp']) {
+    const bytes = await sharp({
+      create: { width: 6, height: 4, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+    }).toFormat(format).toBuffer();
+    const mime = `image/${format}`;
+    const response = await request(form(bytes, mime, 'education-logo'));
+    assert.equal(response.status, 201);
+    const sent = calls.at(-1).options.body.get('image');
+    const decoded = sharp(Buffer.from(await sent.arrayBuffer()));
+    assert.equal((await decoded.metadata()).hasAlpha, true);
+    assert.ok((await decoded.extractChannel('alpha').raw().toBuffer()).every((byte) => byte === 0));
+    const body = await response.json();
+    const saved = documents.at(-1);
+    assert.equal(body.assetId, saved._id.toHexString());
+    assert.equal(saved.purpose, 'education-logo');
+    assert.equal(saved.attachmentState, 'unattached');
+    assert.deepEqual([body.width, body.height, body.mimeType, body.fileSize], [6, 4, mime, sent.size]);
+  }
+});
