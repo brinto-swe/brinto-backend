@@ -134,6 +134,23 @@ function imageSize(value, path) {
   };
 }
 
+function imageAsset(value, path) {
+  if (!Object.hasOwn(value, 'asset')) return {};
+  const assetPath = `${path}.asset`;
+  const asset = object(value.asset, assetPath, ['assetId', 'mimeType', 'fileSize']);
+  if (typeof asset.assetId !== 'string' || !/^[a-f\d]{24}$/.test(asset.assetId)) {
+    invalid(`${assetPath}.assetId`, 'Invalid upload asset ID.');
+  }
+  if (!/^https:\/\/i\.ibb\.co\/[\w-]+\/[\w.-]+$/.test(value.src)) {
+    invalid(`${path}.src`, 'An uploaded asset requires its ImgBB image URL.');
+  }
+  return { asset: {
+    assetId: asset.assetId,
+    mimeType: choice(asset.mimeType, `${assetPath}.mimeType`, ['image/jpeg', 'image/png', 'image/webp']),
+    fileSize: integer(asset.fileSize, `${assetPath}.fileSize`, 1, 8 * 1024 * 1024),
+  } };
+}
+
 function block(value, path) {
   switch (value?.kind) {
     case 'heading':
@@ -154,10 +171,11 @@ function block(value, path) {
         caption: string(value.caption, `${path}.caption`, 1000),
       };
     case 'image':
-      object(value, path, ['kind', 'src', 'width', 'height', 'alt', 'caption']);
+      object(value, path, ['kind', 'src', 'width', 'height', 'alt', 'caption', 'asset']);
       return {
         kind: value.kind,
         ...imageSize(value, path),
+        ...imageAsset(value, path),
         alt: string(value.alt, `${path}.alt`, 500),
         caption: string(value.caption, `${path}.caption`, 1000),
       };
@@ -173,11 +191,12 @@ function featuredImage(value, path) {
     return { kind: value.kind, tile: integer(value.tile, `${path}.tile`, 0, 5) };
   }
   if (value?.kind !== 'image') invalid(`${path}.kind`, 'Choose a sprite or image.');
-  object(value, path, ['kind', 'src', 'width', 'height', 'alt']);
+  object(value, path, ['kind', 'src', 'width', 'height', 'alt', 'asset']);
   const alt = object(value.alt, `${path}.alt`, languages);
   return {
     kind: value.kind,
     ...imageSize(value, path),
+    ...imageAsset(value, path),
     alt: { en: string(alt.en, `${path}.alt.en`, 500), bn: string(alt.bn, `${path}.alt.bn`, 500) },
   };
 }
@@ -278,9 +297,13 @@ function blockText(block) {
   }
 }
 
-export function derivePostFields(post) {
+export function derivePostFields(post, previous) {
   const bodyText = Object.fromEntries(languages.map((locale) => [locale, post.content[locale].map(blockText).join(' ')]));
   const minutes = Object.fromEntries(languages.map((locale) => {
+    if (previous && Number.isSafeInteger(previous.minutes?.[locale]) &&
+        bodyText[locale] === previous.content[locale].map(blockText).join(' ')) {
+      return [locale, previous.minutes[locale]];
+    }
     const body = normalize(bodyText[locale]).trim();
     return [locale, body ? Math.ceil(body.split(/\s+/u).length / 200) : Number(post.content[locale].length > 0)];
   }));

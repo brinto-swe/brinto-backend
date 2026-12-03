@@ -5,6 +5,7 @@ import { requireOwner } from './owner.js';
 import { createPostRepository } from './blog/posts.js';
 import { ownerPostRoutes, publicPostRoutes } from './blog/routes.js';
 import { ownerMediaRoutes } from './media/images.js';
+import { reactionRoutes } from './blog/reactions.js';
 
 export function createApp({ config, database, auth, mediaFetch }) {
   const app = express();
@@ -41,6 +42,7 @@ export function createApp({ config, database, auth, mediaFetch }) {
   });
   admin.use('/posts', ownerPostRoutes(posts));
   api.use('/admin', admin);
+  api.use('/posts/:postId/reactions', reactionRoutes(config, database.collections));
   api.use(json);
   api.use('/posts', publicPostRoutes(posts));
 

@@ -334,4 +334,50 @@ test('Blog API against an isolated collection fixture', async (t) => {
     const overDepth = { kind: 'list', ordered: false, items: [{ text: ['One too many'], children: [list] }] };
     assert.equal((await create({ slug: 'five-levels', content: { en: [overDepth] } })).status, 422);
   });
+
+  await t.test('CMS lifecycle preserves upload metadata and curated minutes while hiding private asset fields', async () => {
+    const asset = { assetId: '222222222222222222222222', mimeType: 'image/png', fileSize: 456 };
+    const image = { kind: 'image', src: 'https://i.ibb.co/example/fixture.png', width: 137, height: 91 };
+    const body = fixture('cms-lifecycle');
+    body.featuredImage = { ...image, asset, alt: localized('Cover', 'প্রচ্ছদ') };
+    body.content.en.push({ ...image, asset, alt: 'Inline', caption: 'Uploaded image' });
+    body.content.bn.push({ kind: 'paragraph', text: [
+      { kind: 'span', text: 'বাংলা নিবন্ধ', marks: ['bold', 'italic', 'underline', 'code'], color: 'blue', href: '/blogs' },
+    ] });
+    const draft = await create({ slug: body.slug });
+    assert.equal(draft.status, 201);
+    const { id } = draft.data.item;
+    assert.equal((await create({ slug: body.slug })).data.code, 'SLUG_CONFLICT');
+    assert.equal((await change(id, { status: 'published' })).status, 422);
+    const { slug, ...edits } = body;
+    assert.equal((await update(id, edits)).status, 200);
+    const row = collection.docs.find((item) => item.slug === slug);
+    row.minutes = localized(7, 9);
+    const localizedEdit = await update(id, { title: { en: 'Updated CMS title' } });
+    assert.deepEqual(localizedEdit.data.item.minutes, localized(7, 9));
+    const detail = await call(`/admin/posts/${id}`);
+    assert.deepEqual(detail.data.item.content, body.content);
+    assert.deepEqual(detail.data.item.featuredImage.asset, asset);
+    const nestedAsset = detail.data.item.content.en.at(-1);
+    assert.deepEqual(nestedAsset.asset, asset);
+    const wrongAsset = await update(id, { featuredImage: { ...body.featuredImage, asset: { ...asset, assetId: 'invalid' } } });
+    assert.equal(wrongAsset.status, 422);
+    assert.ok(wrongAsset.data.fields['featuredImage.asset.assetId']);
+    assert.equal((await change(id, { status: 'published' })).status, 200);
+    const publicPost = await call(`/posts/${slug}`, { identity: null });
+    assert.equal(publicPost.data.item.title.en, 'Updated CMS title');
+    assert.ok(!Object.hasOwn(publicPost.data.item.featuredImage, 'asset'));
+    assert.ok(!Object.hasOwn(publicPost.data.item.content.en.at(-1), 'asset'));
+    const publicList = await call('/posts?q=Updated%20CMS%20title', { identity: null });
+    assert.equal(publicList.data.total, 1);
+    assert.ok(!Object.hasOwn(publicList.data.items[0].featuredImage, 'asset'));
+    assert.ok(!Object.hasOwn(publicList.data.items[0], 'content'));
+    assert.equal((await change(id, { status: 'archived' })).status, 200);
+    assert.equal((await call(`/posts/${slug}`, { identity: null })).status, 404);
+    assert.equal((await change(id, { status: 'draft' })).status, 200);
+    assert.equal((await call(`/posts/${slug}`, { identity: null })).status, 404);
+    assert.equal((await call(`/admin/posts/${id}`, { method: 'DELETE', identity: 'nonowner' })).status, 403);
+    assert.equal((await call(`/admin/posts/${id}`, { method: 'DELETE' })).status, 204);
+    assert.equal((await call(`/admin/posts/${id}`)).status, 404);
+  });
 });

@@ -13,11 +13,27 @@ const publicSort = { sortOrder: 1, publishedAt: -1, _id: -1 };
 const ownerSort = { updatedAt: -1, _id: -1 };
 const pick = (doc, fields) => Object.fromEntries(fields.map((field) => [field, doc[field]]));
 
+function publicImage(block) {
+  if (block?.kind !== 'image' || !Object.hasOwn(block, 'asset')) return block;
+  const { asset: _asset, ...image } = block;
+  return image;
+}
+
+function publicItem(post, fields) {
+  const item = pick(post, fields);
+  item.featuredImage = publicImage(item.featuredImage);
+  if (item.content) {
+    item.content = Object.fromEntries(Object.entries(item.content)
+      .map(([locale, blocks]) => [locale, blocks.map(publicImage)]));
+  }
+  return item;
+}
+
 function ownerItem(post, detail = false) {
   return { id: post._id.toHexString(), ...pick(post, ownerFields), ...(detail && { content: post.content }) };
 }
 
-function publicMatch(now) {
+export function publicMatch(now) {
   return { status: 'published', visibility: 'public', publishedAt: { $lte: now } };
 }
 
@@ -111,7 +127,7 @@ export function createPostRepository(collection, cursorKey) {
       }
       const page = documents.slice(0, limit);
       return {
-        items: page.map((doc) => pick(doc, publicCardFields)),
+        items: page.map((doc) => publicItem(doc, publicCardFields)),
         total: facets[category ?? 'all'],
         facets,
         nextCursor: documents.length > limit ? encodeCursor(page.at(-1), filters, cursorKey) : null,
@@ -122,10 +138,10 @@ export function createPostRepository(collection, cursorKey) {
       const fields = [...publicCardFields, 'content', 'seo'];
       const doc = await collection.findOne(
         { slug, ...publicMatch(new Date()) },
-        { projection: { _id: 0, ...project(fields) } },
+        { projection: project(fields) },
       );
       if (!doc) throw missing();
-      return pick(doc, fields);
+      return { id: doc._id.toHexString(), ...publicItem(doc, fields) };
     },
 
     async listOwner({ category, status, words, page, limit }) {
@@ -174,7 +190,7 @@ export function createPostRepository(collection, cursorKey) {
       const previous = await getOwnerDocument(id);
       const post = readPost(body, previous);
       if (previous.status === 'published') requirePublishable(post);
-      return updateDocument(previous, { ...post, ...derivePostFields(post) });
+      return updateDocument(previous, { ...post, ...derivePostFields(post, previous) });
     },
 
     async changeStatus(id, body) {
