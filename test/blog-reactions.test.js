@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { MongoServerError, ObjectId } from 'mongodb';
 import { createApp } from '../src/app.js';
 
-async function fixture(t, { secure = false, race = false } = {}) {
+async function fixture(t, { secure = false, race = false, enabled = true, concurrentDelete = false } = {}) {
   const publicOrigin = secure ? 'https://example.test' : 'http://localhost:3000';
-  const config = { publicOrigin, secret: 'reaction-test-secret' };
+  const config = { publicOrigin, secret: 'auth-fixture-secret' };
+  if (enabled) config.reactionCookieSecret = 'independent-reaction-fixture-secret';
   const ids = Object.fromEntries(['published', 'draft', 'archived', 'hidden', 'future'].map((status) => [status, new ObjectId()]));
   const docs = new Map();
   let duplicateRetries = 0;
@@ -31,7 +33,10 @@ async function fixture(t, { secure = false, race = false } = {}) {
       }
       docs.set(key(filter), { ...filter, type: update.$set.type });
     },
-    async deleteOne(filter) { docs.delete(key(filter)); },
+    async deleteOne(filter) {
+      docs.delete(key(filter));
+      if (concurrentDelete) docs.set(key(filter), { ...filter, type: 'love' });
+    },
     aggregate([match, group]) {
       const { postId, type } = match.$match;
       const visitorId = group.$group.own.$max.$cond[0].$eq[1];
@@ -69,7 +74,7 @@ async function fixture(t, { secure = false, race = false } = {}) {
 }
 
 const summary = (like = 0, love = 0, helpful = 0, currentReaction = null) =>
-  ({ counts: { like, love, helpful }, currentReaction });
+  ({ counts: { like, love, helpful }, total: like + love + helpful, currentReaction });
 const put = (call, cookie, type) => call({ method: 'PUT', cookie, body: { type } });
 
 test('anonymous visitors get private signed cookies, one reaction, and stable counts across reloads', async (t) => {
@@ -139,4 +144,29 @@ test('concurrent upserts retry unique-key races and one visitor cannot exceed th
   assert.equal(docs.size, 1);
   const other = await call();
   assert.equal((await put(call, other.cookie, 'like')).status, 200);
+});
+
+test('requires a dedicated signing key and rejects cookies signed with the owner-auth secret', async (t) => {
+  const disabled = await fixture(t, { enabled: false });
+  assert.equal((await disabled.call()).status, 503);
+  assert.equal((await disabled.call()).raw, null);
+  const { call, docs } = await fixture(t);
+  const issued = await call();
+  const [cookie, token] = issued.cookie.split(/=|\./);
+  const oldSignature = createHmac('sha256', 'auth-fixture-secret')
+    .update('brinto:reactions:cookie:v1:').update(token).digest('base64url');
+  const oldCookie = `${cookie}=${token}.${oldSignature}`;
+  assert.equal((await put(call, oldCookie, 'like')).status, 428);
+  const replacement = await call({ cookie: oldCookie });
+  assert.notEqual(replacement.cookie, issued.cookie);
+  assert.deepEqual(replacement.data, summary());
+  assert.equal(docs.size, 0);
+});
+
+test('DELETE acknowledges removal even if a later write is reflected in the totals', async (t) => {
+  const { call } = await fixture(t, { concurrentDelete: true });
+  const { cookie } = await call();
+  await put(call, cookie, 'like');
+  assert.deepEqual((await call({ method: 'DELETE', cookie })).data, summary(0, 1, 0));
+  assert.deepEqual((await call({ cookie })).data, summary(0, 1, 0, 'love'));
 });

@@ -18,6 +18,12 @@ The bundled articles are publicly listed and already dated. The seed maps each o
 
 The future `--apply` mode requires explicit approval before use. It inserts only rows classified as missing, requires the existing full unique slug index, and rechecks duplicate-key races. Equivalent and conflicting records are skipped. The script never replaces or deletes posts and never creates collections or indexes manually.
 
+## Blog reactions
+
+Set `REACTION_COOKIE_SECRET` in the Express environment to enable reactions. Generate a separate random value with the secret-generation command above and keep the same value across Express instances. Leaving it unset returns `503` from the reaction endpoints while the rest of the site remains available.
+
+The reader initializes an anonymous visitor cookie with `GET /api/posts/:postId/reactions`. Subsequent `PUT` and `DELETE` requests require that cookie and the configured public origin. Responses include per-type counts, their `total`, and the current selection. The backend retains a derived identifier per visitor and uses the existing unique post-and-visitor index. Changing the secret invalidates existing reaction cookies. Saved reactions still contribute to article totals.
+
 ## Admin image uploads
 
 Set `IMGBB_API_KEY` in the Express runtime environment and restart Express. `MEDIA_IMAGE_MAX_BYTES` defaults to 5 MiB (5242880 bytes) and accepts up to 8 MiB (8388608 bytes). In production, allow the configured image limit plus 16 KiB of multipart overhead through the hosting ingress and any reverse proxy. Align the uploader’s `maxBytes` prop if you change the default. [ImgBB API documentation](https://api.imgbb.com/)
@@ -25,6 +31,12 @@ Set `IMGBB_API_KEY` in the Express runtime environment and restart Express. `MED
 The same-origin `POST /api/admin/media/images` accepts one multipart `image` file and one `purpose` field. Supported purposes are `profile`, `project`, `certification-thumbnail`, `blog-cover`, and `blog-content`. Uploads accept still JPEG, PNG, or WebP up to 6000 × 6000 pixels and 20 megapixels. Express checks the owner session and origin, decodes and re-encodes the image, then sends it to ImgBB. The returned dimensions and file size describe the prepared image. ImgBB URLs are public, even while the asset is unattached. Upload only images intended for public display. Keep original certificate files out of ImgBB.
 
 Successful uploads insert a `media_assets` record with `attachmentState: 'unattached'`. Future CMS save handlers should validate the asset’s ownership and purpose before attaching it. An abandoned upload or failed CMS save leaves the asset unattached and the existing CMS reference intact. Replacements and removals in the uploader only change the form selection. A provider success followed by a failed metadata insert, or a provider timeout after ImgBB accepts the upload, can leave an untracked image. Handle those cases through private ImgBB account reconciliation until there is an approved cleanup process. Do not automatically delete uploads on retry or replacement. Provider deletion URLs are discarded.
+
+## Projects CMS rollout
+
+`node scripts/prepare-projects.js --dry-run` reports the project document count and slug index for the configured database without preparing any indexes. Creating a project requires a full unique `{ slug: 1 }` index. After explicit rollout approval, `node scripts/prepare-projects.js --apply-index` prepares that index and may create an empty `projects` collection. It inserts no project records.
+
+For a future content migration, review the three original homepage entries in `portfolio-frontend/data/portfolio.ts` first. Map their titles, descriptions, technologies, primary and secondary categories, and bundled cover crop rectangles. Preserve their current ordering with explicit display order. Leave unavailable links empty and review the publication and featured flags before applying. Dry-run slug matching against the target database, then insert only approved missing slugs. Keep existing CMS entries and legacy browser storage intact.
 
 ## Provision the owner
 

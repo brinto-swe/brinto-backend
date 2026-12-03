@@ -9,6 +9,7 @@ export function loadConfig() {
   const mongoUri = env.MONGODB_URI?.trim();
   const dbName = env.DB_NAME?.trim();
   const secret = env.BETTER_AUTH_SECRET;
+  const reactionCookieSecret = env.REACTION_COOKIE_SECRET?.trim();
   const ownerEmail = env.OWNER_EMAIL?.trim().toLowerCase();
   const port = Number(env.PORT ?? 5000);
   const host = env.HOST?.trim() || '127.0.0.1';
@@ -20,6 +21,9 @@ export function loadConfig() {
   if (!/^mongodb(?:\+srv)?:\/\/[^\s]+$/.test(mongoUri ?? '')) invalid.push('MONGODB_URI');
   if (!/^[a-zA-Z0-9_-]{1,63}$/.test(dbName ?? '')) invalid.push('DB_NAME');
   if (!secret || secret.trim().length < 32) invalid.push('BETTER_AUTH_SECRET (at least 32 characters)');
+  if (reactionCookieSecret && (reactionCookieSecret.length < 32 || reactionCookieSecret === secret?.trim())) {
+    invalid.push('REACTION_COOKIE_SECRET (at least 32 characters, distinct from BETTER_AUTH_SECRET)');
+  }
   if (!ownerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) invalid.push('OWNER_EMAIL');
   if (!Number.isInteger(port) || port < 1 || port > 65535) invalid.push('PORT');
   if (!['true', 'false'].includes(transactions)) invalid.push('MONGODB_TRANSACTIONS');
@@ -44,7 +48,7 @@ export function loadConfig() {
   }
 
   return {
-    mongoUri, dbName, secret, ownerEmail, port, host, publicOrigin,
+    mongoUri, dbName, secret, reactionCookieSecret, ownerEmail, port, host, publicOrigin,
     mongoTransactions: transactions === 'true', imgBBKey, imageUploadMaxBytes,
   };
 }

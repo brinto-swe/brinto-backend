@@ -9,10 +9,10 @@ const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const windowMs = 60_000;
 const timeoutMS = 5_000;
 
-function visitorCookie({ secret, publicOrigin }) {
+function visitorCookie({ reactionCookieSecret, publicOrigin }) {
   const secure = publicOrigin.startsWith('https:');
   const name = secure ? '__Host-brinto-reaction-visitor' : 'brinto-reaction-visitor';
-  const hash = (purpose, token) => createHmac('sha256', secret)
+  const hash = (purpose, token) => createHmac('sha256', reactionCookieSecret)
     .update(`brinto:reactions:${purpose}:v1:`).update(token).digest('base64url');
   const identity = (token) => hash('visitor', token);
 
@@ -75,7 +75,7 @@ async function summarize(collection, postId, visitorId) {
     counts[_id] = count;
     if (own) currentReaction = _id;
   }
-  return { counts, currentReaction };
+  return { counts, total: counts.like + counts.love + counts.helpful, currentReaction };
 }
 
 async function setReaction(collection, filter, type) {
@@ -97,7 +97,7 @@ async function setReaction(collection, filter, type) {
 
 export function reactionRoutes(config, { posts, reactions } = {}) {
   const router = Router({ mergeParams: true });
-  const cookie = visitorCookie(config);
+  const cookie = config.reactionCookieSecret ? visitorCookie(config) : null;
   const limit = reactionLimits();
   const parse = express.json({ limit: '2kb' });
 
@@ -108,6 +108,7 @@ export function reactionRoutes(config, { posts, reactions } = {}) {
     if (mutating && request.get('Origin') !== config.publicOrigin) {
       throw new BlogError(403, 'UNTRUSTED_ORIGIN', 'Untrusted origin');
     }
+    if (!cookie) throw new BlogError(503, 'REACTIONS_UNAVAILABLE', 'Reactions are temporarily unavailable.');
     const visitorId = cookie.read(request);
     limit(response, mutating, visitorId);
     const postId = readId(request.params.postId);
@@ -137,7 +138,7 @@ export function reactionRoutes(config, { posts, reactions } = {}) {
   router.delete('/', prepare, async (request, response) => {
     const { postId, visitorId } = response.locals;
     await reactions.deleteOne({ postId, visitorId }, { timeoutMS });
-    return result(request, response);
+    return response.json(await summarize(reactions, postId, null));
   });
   return router;
 }

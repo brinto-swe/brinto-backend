@@ -6,6 +6,7 @@ import { createPostRepository } from './blog/posts.js';
 import { ownerPostRoutes, publicPostRoutes } from './blog/routes.js';
 import { ownerMediaRoutes } from './media/images.js';
 import { reactionRoutes } from './blog/reactions.js';
+import { ownerProjectRoutes, publicProjectRoutes } from './projects/routes.js';
 
 export function createApp({ config, database, auth, mediaFetch }) {
   const app = express();
@@ -41,10 +42,12 @@ export function createApp({ config, database, auth, mediaFetch }) {
     response.json({ owner: { id, email } });
   });
   admin.use('/posts', ownerPostRoutes(posts));
+  admin.use('/projects', ownerProjectRoutes(database.collections?.projects, database.collections?.mediaAssets));
   api.use('/admin', admin);
   api.use('/posts/:postId/reactions', reactionRoutes(config, database.collections));
   api.use(json);
   api.use('/posts', publicPostRoutes(posts));
+  api.use('/projects', publicProjectRoutes(database.collections?.projects));
 
   app.use('/api', api);
   app.use((_request, response) => response.status(404).json({ error: 'Not found' }));
