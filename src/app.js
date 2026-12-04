@@ -8,6 +8,7 @@ import { ownerMediaRoutes } from './media/images.js';
 import { reactionRoutes } from './blog/reactions.js';
 import { ownerProjectRoutes, publicProjectRoutes } from './projects/routes.js';
 import { educationRoutes } from './education.js';
+import { profileRoutes, contactRoutes, messageRoutes } from './profile-contact.js';
 
 export function createApp({ config, database, auth, mediaFetch }) {
   const app = express();
@@ -47,8 +48,12 @@ export function createApp({ config, database, auth, mediaFetch }) {
   admin.use('/education', educationRoutes(database.collections?.education, {
     owner: true, assets: database.collections?.mediaAssets,
   }));
+  admin.use('/profile', profileRoutes(database.collections, true));
+  admin.use('/messages', messageRoutes(database.collections?.messages));
   api.use('/admin', admin);
+  api.use('/profile', profileRoutes(database.collections));
   api.use('/posts/:postId/reactions', reactionRoutes(config, database.collections));
+  api.use('/contact', contactRoutes(database.collections?.messages, config));
   api.use(json);
   api.use('/posts', publicPostRoutes(posts));
   api.use('/projects', publicProjectRoutes(database.collections?.projects));

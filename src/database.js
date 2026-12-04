@@ -7,6 +7,7 @@ export function createDatabase({ mongoUri, dbName }) {
     posts: db.collection('posts'),
     comments: db.collection('comments'),
     reactions: db.collection('reactions'),
+    messages: db.collection('messages'),
     portfolioSettings: db.collection('portfolio_settings'),
     projects: db.collection('projects'),
     certifications: db.collection('certifications'),
