@@ -12,6 +12,7 @@ export function createDatabase({ mongoUri, dbName }) {
     projects: db.collection('projects'),
     certifications: db.collection('certifications'),
     skills: db.collection('skills'),
+    scientificArticles: db.collection('scientific_articles'),
     experience: db.collection('experience'),
     education: db.collection('education'),
     mediaAssets: db.collection('media_assets'),
