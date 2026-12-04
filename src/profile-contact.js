@@ -2,8 +2,10 @@ import express, { Router } from 'express';
 import { BlogError, readId } from './blog/validation.js';
 
 const profileId = 'public-profile';
-const socialKeys = ['github', 'linkedin', 'youtube', 'medium', 'x', 'website'];
-const limits = { name: 100, nickname: 60, title: 150, bio: 1500, research: 1000, email: 254, phone: 40, location: 150,
+const socialKeys = ['github', 'linkedin', 'youtube', 'medium', 'x', 'website', 'discord'];
+const imagePurposes = { image: 'profile', whatsappQr: 'whatsapp-qr', wechatQr: 'wechat-qr' };
+const qrAlt = { whatsappQr: 'WhatsApp contact QR code', wechatQr: 'WeChat contact QR code' };
+const limits = { name: 100, nickname: 60, title: 150, bio: 1500, research: 1000, email: 254, phone: 40, whatsappPhone: 40, qqNumber: 20, location: 150,
   ...Object.fromEntries(socialKeys.map((key) => [key, 2048])) };
 const emailPattern = /^[^\s@%?#&:/<>]+@[^\s@%?#&:/<>]+\.[^\s@%?#&:/<>]+$/u;
 const phonePattern = /^\+?[\d ().-]+$/;
@@ -14,9 +16,9 @@ const noStore = (_request, response, next) => {
   next();
 };
 
-function object(value, keys) {
+function object(value, keys, field = 'body') {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some((key) => !keys.includes(key))) {
-    throw invalid('body');
+    throw invalid(field);
   }
   return value;
 }
@@ -32,6 +34,12 @@ function email(value) {
   if (value && !emailPattern.test(value)) throw invalid('email');
   return value.toLowerCase();
 }
+
+function validPhone(value) {
+  return phonePattern.test(value) && /^\d{5,15}$/.test(value.replace(/\D/g, ''));
+}
+
+const qqPattern = /^\d{5,20}$/;
 
 function https(value, key) {
   if (!value) return '';
@@ -54,11 +62,35 @@ function imageView(image) {
   return { imageUrl, width, height, mimeType, fileSize };
 }
 
+function qrView(stored, field, owner) {
+  const image = imageView(stored);
+  if (!image) return null;
+  const altText = qrAlt[field];
+  if (owner) return { ...image, assetId: stored.assetId, altText };
+  const { imageUrl, width, height } = image;
+  return { imageUrl, width, height, altText };
+}
+
+async function readProfileImage(value, field, assets, ownerId) {
+  if (value === null) return null;
+  const { assetId } = object(value, ['assetId'], field);
+  if (typeof assetId !== 'string' || !/^[\da-f]{24}$/i.test(assetId)) throw invalid(field);
+  const asset = await assets.findOne({ _id: readId(assetId), ownerId, purpose: imagePurposes[field] });
+  const image = imageView(asset);
+  if (!image || (field !== 'image' &&
+      (image.width > 6000 || image.height > 6000 || image.width * image.height > 20_000_000 || image.fileSize > 8 * 1024 * 1024))) {
+    throw invalid(field);
+  }
+  return { ...image, assetId };
+}
+
 function profileView(row, owner) {
   const fields = Object.fromEntries(Object.keys(limits).map((key) => {
     const text = typeof row?.[key] === 'string' ? row[key] : '';
     if (key === 'email' && !emailPattern.test(text)) return [key, ''];
     if (key === 'phone' && !phonePattern.test(text)) return [key, ''];
+    if (key === 'whatsappPhone' && !validPhone(text)) return [key, ''];
+    if (key === 'qqNumber' && !qqPattern.test(text)) return [key, ''];
     if (socialKeys.includes(key)) {
       try {
         return [key, https(text, key)];
@@ -69,7 +101,12 @@ function profileView(row, owner) {
     return [key, text];
   }));
   const image = imageView(row?.image);
-  return { ...fields, image: image && owner ? { ...image, assetId: row.image.assetId } : image };
+  return {
+    ...fields,
+    image: image && owner ? { ...image, assetId: row.image.assetId } : image,
+    whatsappQr: qrView(row?.whatsappQr, 'whatsappQr', owner),
+    wechatQr: qrView(row?.wechatQr, 'wechatQr', owner),
+  };
 }
 
 export function profileRoutes(collections, owner = false) {
@@ -79,27 +116,18 @@ export function profileRoutes(collections, owner = false) {
     response.json({ profile: profileView(await collections.portfolioSettings.findOne({ _id: profileId }), owner) });
   });
   if (owner) router.patch('/', async (request, response) => {
-    const body = object(request.body, [...Object.keys(limits), 'image']);
+    const body = object(request.body, [...Object.keys(limits), ...Object.keys(imagePurposes)]);
     const changes = {};
     for (const [key, value] of Object.entries(body)) {
-      if (key === 'image') continue;
+      if (Object.hasOwn(imagePurposes, key)) {
+        changes[key] = await readProfileImage(value, key, collections.mediaAssets, response.locals.owner.id);
+        continue;
+      }
       const text = clean(value, key, limits[key]);
-      if (key === 'phone' && text && (!phonePattern.test(text) || !/^\d{5,15}$/.test(text.replace(/\D/g, '')))) throw invalid(key);
+      if (['phone', 'whatsappPhone'].includes(key) && text && !validPhone(text)) throw invalid(key);
+      if (key === 'qqNumber' && text && !qqPattern.test(text)) throw invalid(key);
       if (!['bio', 'research'].includes(key) && /[\n\t]/.test(text)) throw invalid(key);
       changes[key] = key === 'email' ? email(text) : socialKeys.includes(key) ? https(text, key) : text;
-    }
-    if (Object.hasOwn(body, 'image')) {
-      changes.image = null;
-      if (body.image !== null) {
-        const { assetId } = object(body.image, ['assetId']);
-        if (typeof assetId !== 'string' || !/^[\da-f]{24}$/i.test(assetId)) throw invalid('image');
-        const asset = await collections.mediaAssets.findOne({
-          _id: readId(assetId), ownerId: response.locals.owner.id, purpose: 'profile',
-        });
-        const image = imageView(asset);
-        if (!image) throw invalid('image');
-        changes.image = { ...image, assetId };
-      }
     }
     if (!Object.keys(changes).length) throw invalid('body');
     const now = new Date();

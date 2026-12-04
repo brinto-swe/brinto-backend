@@ -8,7 +8,7 @@ const formats = new Map([
   ['image/png', 'png'],
   ['image/webp', 'webp'],
 ]);
-const purposes = new Set(['profile', 'project', 'education-logo', 'certification-thumbnail', 'blog-cover', 'blog-content']);
+const purposes = new Set(['profile', 'project', 'education-logo', 'certification-thumbnail', 'blog-cover', 'blog-content', 'whatsapp-qr', 'wechat-qr']);
 const maxDimension = 6000;
 const maxPixels = 20_000_000;
 const multipartOverhead = 16 * 1024;

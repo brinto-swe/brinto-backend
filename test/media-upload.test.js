@@ -226,3 +226,20 @@ test('education logo upload preserves transparent PNG and WebP pixels and metada
     assert.deepEqual([body.width, body.height, body.mimeType, body.fileSize], [6, 4, mime, sent.size]);
   }
 });
+
+test('QR purpose uploads preserve the full PNG frame and keep provider metadata private', async (t) => {
+  const { request, calls, documents } = await fixture(t);
+  for (const purpose of ['whatsapp-qr', 'wechat-qr']) {
+    const response = await request(form(png, 'image/png', purpose));
+    assert.equal(response.status, 201);
+    assert.equal(documents.at(-1).purpose, purpose);
+    const uploaded = calls.at(-1).options.body.get('image');
+    const processed = await sharp(Buffer.from(await uploaded.arrayBuffer())).raw().toBuffer();
+    assert.deepEqual(processed, await sharp(png).raw().toBuffer());
+    const body = await response.json();
+    assert.equal(body.width, 6);
+    assert.equal(body.height, 4);
+    assert.equal(Object.hasOwn(body, 'providerImageId'), false);
+    assert.ok(!JSON.stringify(body).includes(privateDeletionUrl));
+  }
+});

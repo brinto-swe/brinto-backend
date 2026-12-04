@@ -41,3 +41,17 @@ Use the existing MongoDB configuration, public origin, Next backend origin, and
 Better Auth settings. Profile image upload uses the existing server-only ImgBB
 key and accepts public images. The profile save copies metadata from
 `media_assets`. Replacement and removal leave remote assets intact.
+
+## Public social contacts
+
+The profile also accepts `discord` (HTTPS), `qqNumber` (digits stored as
+text), and `whatsappPhone` (phone text). The two numbers are public. A
+WhatsApp icon requires a saved QR image, and a QQ icon requires a number.
+
+Use the existing image uploader with purpose `whatsapp-qr` or `wechat-qr`.
+Send `whatsappQr: { assetId }` or `wechatQr: { assetId }` to attach a QR.
+The asset must belong to the owner and match the requested field's purpose.
+Send `null` to clear one QR, an empty string to clear a text field, or omit a
+field to preserve it. The public QR projection contains `imageUrl`,
+`width`, `height`, and `altText`. Replacement or removal changes the
+profile reference. Existing ImgBB URLs remain public.

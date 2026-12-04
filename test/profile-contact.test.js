@@ -168,3 +168,74 @@ async function setup(t) {
     });
   } };
 }
+
+test('QR settings enforce ownership and purpose, publish display fields, and clear independently', async (t) => {
+  const { call, image, collections } = await setup(t);
+  const path = '/api/admin/profile';
+  const update = (body, actor = 'owner') => call(path, 'PATCH', body, actor);
+  const whatsapp = { ...image, _id: new ObjectId(), purpose: 'whatsapp-qr', providerDeleteUrl: 'fixture private value' };
+  const wechat = { ...image, _id: new ObjectId(), purpose: 'wechat-qr', width: 91 };
+  const foreign = { ...whatsapp, _id: new ObjectId(), ownerId: 'another-owner' };
+  const malformed = { ...whatsapp, _id: new ObjectId(), width: 0 };
+  collections.mediaAssets.rows.push(whatsapp, wechat, foreign, malformed);
+  const qrRef = (record) => ({ assetId: String(record._id) });
+
+  assert.equal((await update({ whatsappQr: qrRef(whatsapp) }, 'visitor')).status, 403);
+  assert.equal((await call(path, 'PATCH', { qqNumber: '000123456' })).status, 401);
+  for (const [key, value] of [
+    ['discord', 'http://discord.example.test'],
+    ['discord', 'javascript:alert(1)'],
+    ['discord', 'https://user@discord.example.test'],
+    ['whatsappPhone', '+example'],
+    ['qqNumber', 123456],
+    ['qqNumber', '12x456'],
+    ['whatsappQr', { assetId: 'bad' }],
+    ['whatsappQr', { ...qrRef(whatsapp), imageUrl: 'https://example.test/image.png' }],
+    ['whatsappQr', qrRef(wechat)],
+    ['whatsappQr', qrRef(foreign)],
+    ['whatsappQr', qrRef(malformed)],
+    ['wechatQr', qrRef(image)],
+  ]) {
+    const response = await update({ [key]: value });
+    assert.equal(response.status, 422, key);
+    assert.ok((await response.json()).fields[key], key);
+  }
+  assert.equal((await update({ name: 'Existing profile', github: 'https://example.test/owner' })).status, 200);
+  const response = await update({
+    discord: 'https://discord.example.test/invite',
+    qqNumber: '000123456',
+    whatsappPhone: ' +1 555 010 1234 ',
+    whatsappQr: qrRef(whatsapp),
+    wechatQr: qrRef(wechat),
+  });
+  assert.equal(response.status, 200);
+  const { profile: owner } = await response.json();
+  assert.equal(owner.whatsappQr.assetId, String(whatsapp._id));
+  const read = async () => (await (await call('/api/profile')).json()).profile;
+  const profile = await read();
+  assert.equal(profile.name, 'Existing profile');
+  assert.equal(profile.github, 'https://example.test/owner');
+  assert.equal(profile.discord, 'https://discord.example.test/invite');
+  assert.equal(profile.qqNumber, '000123456');
+  assert.equal(profile.whatsappPhone, '+1 555 010 1234');
+  assert.deepEqual(profile.whatsappQr, {
+    imageUrl: whatsapp.imageUrl, width: 160, height: 90, altText: 'WhatsApp contact QR code',
+  });
+  assert.deepEqual(profile.wechatQr, {
+    imageUrl: wechat.imageUrl, width: 91, height: 90, altText: 'WeChat contact QR code',
+  });
+  assert.ok(!JSON.stringify(profile).includes('fixture private value'));
+
+  assert.equal((await update({ whatsappQr: null })).status, 200);
+  const cleared = await read();
+  assert.equal(cleared.whatsappQr, null);
+  assert.deepEqual(cleared.wechatQr, profile.wechatQr);
+  assert.equal(cleared.discord, profile.discord);
+  assert.equal(cleared.whatsappPhone, profile.whatsappPhone);
+  assert.ok(await collections.mediaAssets.findOne({ _id: whatsapp._id }));
+  assert.equal((await update({ whatsappPhone: '', qqNumber: '' })).status, 200);
+  const numbersCleared = await read();
+  assert.equal(numbersCleared.whatsappPhone, '');
+  assert.equal(numbersCleared.qqNumber, '');
+  assert.deepEqual(numbersCleared.wechatQr, profile.wechatQr);
+});
