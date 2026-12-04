@@ -9,6 +9,7 @@ import { reactionRoutes } from './blog/reactions.js';
 import { ownerProjectRoutes, publicProjectRoutes } from './projects/routes.js';
 import { educationRoutes } from './education.js';
 import { profileRoutes, contactRoutes, messageRoutes } from './profile-contact.js';
+import { experienceRoutes } from './experience/routes.js';
 
 export function createApp({ config, database, auth, mediaFetch }) {
   const app = express();
@@ -50,6 +51,7 @@ export function createApp({ config, database, auth, mediaFetch }) {
   }));
   admin.use('/profile', profileRoutes(database.collections, true));
   admin.use('/messages', messageRoutes(database.collections?.messages));
+  admin.use('/experience', experienceRoutes(database.collections?.experience, true));
   api.use('/admin', admin);
   api.use('/profile', profileRoutes(database.collections));
   api.use('/posts/:postId/reactions', reactionRoutes(config, database.collections));
@@ -57,6 +59,7 @@ export function createApp({ config, database, auth, mediaFetch }) {
   api.use(json);
   api.use('/posts', publicPostRoutes(posts));
   api.use('/projects', publicProjectRoutes(database.collections?.projects));
+  api.use('/experience', experienceRoutes(database.collections?.experience));
 
   api.use('/education', educationRoutes(database.collections?.education));
 
