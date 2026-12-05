@@ -3,7 +3,7 @@ import { BlogError, readId } from './blog/validation.js';
 
 const profileId = 'public-profile';
 const socialKeys = ['github', 'linkedin', 'youtube', 'medium', 'x', 'website', 'discord'];
-const imagePurposes = { image: 'profile', whatsappQr: 'whatsapp-qr', wechatQr: 'wechat-qr' };
+const imagePurposes = { image: 'profile', heroImages: 'hero-banner', whatsappQr: 'whatsapp-qr', wechatQr: 'wechat-qr' };
 const qrAlt = { whatsappQr: 'WhatsApp contact QR code', wechatQr: 'WeChat contact QR code' };
 const limits = { name: 100, nickname: 60, title: 150, bio: 1500, research: 1000, email: 254, phone: 40, whatsappPhone: 40, qqNumber: 20, location: 150,
   ...Object.fromEntries(socialKeys.map((key) => [key, 2048])) };
@@ -62,6 +62,11 @@ function imageView(image) {
   return { imageUrl, width, height, mimeType, fileSize };
 }
 
+function profileImageView(stored, owner) {
+  const image = imageView(stored);
+  return image && owner ? { ...image, assetId: stored.assetId } : image;
+}
+
 function qrView(stored, field, owner) {
   const image = imageView(stored);
   if (!image) return null;
@@ -100,10 +105,11 @@ function profileView(row, owner) {
     }
     return [key, text];
   }));
-  const image = imageView(row?.image);
   return {
     ...fields,
-    image: image && owner ? { ...image, assetId: row.image.assetId } : image,
+    image: profileImageView(row?.image, owner),
+    heroImages: (row?.heroImages ?? [row?.heroBannerOne, row?.heroBannerTwo])
+      .map((stored) => profileImageView(stored, owner)).filter(Boolean),
     whatsappQr: qrView(row?.whatsappQr, 'whatsappQr', owner),
     wechatQr: qrView(row?.wechatQr, 'wechatQr', owner),
   };
@@ -119,6 +125,15 @@ export function profileRoutes(collections, owner = false) {
     const body = object(request.body, [...Object.keys(limits), ...Object.keys(imagePurposes)]);
     const changes = {};
     for (const [key, value] of Object.entries(body)) {
+      if (key === 'heroImages') {
+        if (!Array.isArray(value) || value.length > 20) throw invalid(key);
+        changes[key] = [];
+        for (const item of value) {
+          if (item === null) throw invalid(key);
+          changes[key].push(await readProfileImage(item, key, collections.mediaAssets, response.locals.owner.id));
+        }
+        continue;
+      }
       if (Object.hasOwn(imagePurposes, key)) {
         changes[key] = await readProfileImage(value, key, collections.mediaAssets, response.locals.owner.id);
         continue;

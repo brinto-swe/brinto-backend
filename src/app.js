@@ -1,6 +1,9 @@
 import express, { Router } from 'express';
 import { toNodeHandler } from 'better-auth/node';
-import { handleError } from './errors.js';
+import { handleError, reportError } from './errors.js';
+import { createAuth } from './auth.js';
+import { ConfigError, loadConfig } from './config.js';
+import { createDatabase } from './database.js';
 import { requireOwner } from './owner.js';
 import { createPostRepository } from './blog/posts.js';
 import { ownerPostRoutes, publicPostRoutes } from './blog/routes.js';
@@ -79,3 +82,34 @@ export function createApp({ config, database, auth, mediaFetch }) {
   app.use(handleError);
   return app;
 }
+
+const vercelApp = express();
+vercelApp.disable('x-powered-by');
+
+// Reuse the application and MongoClient between requests to a warm function.
+let application;
+vercelApp.use(async (request, response, next) => {
+  let handler;
+  try {
+    application ??= initializeVercelApp();
+    handler = await application;
+  } catch (error) {
+    if (error instanceof ConfigError) console.error(error.message);
+    else reportError('Could not initialize the Vercel API', error);
+    return response.set('Cache-Control', 'no-store').status(503).json({
+      error: 'API is temporarily unavailable.',
+      code: 'API_UNAVAILABLE',
+    });
+  }
+  return handler(request, response, next);
+});
+
+async function initializeVercelApp() {
+  const config = loadConfig();
+  const database = createDatabase(config);
+  const auth = createAuth(config, database);
+  await auth.$context;
+  return createApp({ config, database, auth });
+}
+
+export default vercelApp;

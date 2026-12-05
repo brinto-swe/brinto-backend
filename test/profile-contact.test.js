@@ -169,6 +169,32 @@ async function setup(t) {
   } };
 }
 
+test('hero banners save and clear independently of the profile avatar', async (t) => {
+  const { call, image, collections } = await setup(t);
+  const first = { ...image, _id: new ObjectId(), purpose: 'hero-banner' };
+  const second = { ...first, _id: new ObjectId(), imageUrl: 'https://i.ibb.co/test/second.png' };
+  const third = { ...first, _id: new ObjectId(), imageUrl: 'https://i.ibb.co/test/third.png' };
+  const playlist = [first, second, third];
+  collections.mediaAssets.rows.push(...playlist);
+  const ref = (record) => ({ assetId: String(record._id) });
+  const update = (body) => call('/api/admin/profile', 'PATCH', body, 'owner');
+
+  assert.equal((await update({ heroImages: [ref(image)] })).status, 422);
+  assert.equal((await update({ image: ref(first) })).status, 422);
+  const saved = await update({ image: ref(image), heroImages: playlist.map(ref) });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).profile.heroImages.map((item) => item.assetId), playlist.map((item) => String(item._id)));
+  assert.equal((await update({ heroImages: [ref(second)] })).status, 200);
+
+  const { profile } = await (await call('/api/profile')).json();
+  assert.equal(profile.heroImages.length, 1);
+  assert.equal(profile.heroImages[0].imageUrl, second.imageUrl);
+  assert.equal(profile.image.imageUrl, image.imageUrl);
+  assert.equal(Object.hasOwn(profile.heroImages[0], 'assetId'), false);
+  assert.equal((await update({ heroImages: [] })).status, 200);
+  assert.deepEqual((await (await call('/api/profile')).json()).profile.heroImages, []);
+});
+
 test('QR settings enforce ownership and purpose, publish display fields, and clear independently', async (t) => {
   const { call, image, collections } = await setup(t);
   const path = '/api/admin/profile';

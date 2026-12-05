@@ -2,7 +2,7 @@
 
 Run the API with Node.js 24. From this folder, use `npm run dev` for local development or `npm start` with `NODE_ENV=production` on a standalone server.
 
-For Vercel, use this backend folder as the project root and select the Express framework preset and Node.js 24. Vercel loads the default Express export in `app.js`. Leave `HOST` and `PORT` unset there. The function reuses a MongoDB client per warm instance and skips the standalone startup routine that creates application indexes. Better Auth manages its own indexes. Prepare required CMS indexes separately before accepting writes.
+For Vercel, use this backend folder as the project root and select the Express framework preset and Node.js 24. Vercel loads the default Express export in `src/app.js`. Leave `HOST` and `PORT` unset there. The function reuses a MongoDB client per warm instance and skips the standalone startup routine that creates application indexes. Better Auth manages its own indexes. Prepare required CMS indexes separately before accepting writes.
 
 Set `BETTER_AUTH_URL` to the public Netlify origin (for example, `https://brinto-swe.netlify.app`) as a plain URL. Keep the MongoDB URI, Better Auth secret, reactions secret, and ImgBB key in the Vercel backend environment. On Netlify, set `BACKEND_ORIGIN` to the Vercel production origin for build and runtime and keep client requests on the Netlify site's same-origin `/api` paths.
 

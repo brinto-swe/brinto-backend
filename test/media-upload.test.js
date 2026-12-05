@@ -336,7 +336,7 @@ test('network exceptions expose only allowlisted stage categories to server logs
 });
 
 test('each Admin image purpose uses the shared pipeline and preserves its association', async (t) => {
-  const purposes = ['profile', 'project', 'education-logo', 'certification-thumbnail',
+  const purposes = ['profile', 'hero-banner', 'project', 'education-logo', 'certification-thumbnail',
     'blog-cover', 'blog-content', 'whatsapp-qr', 'wechat-qr', 'scientific-article-cover'];
   const { request, documents } = await fixture(t);
   for (const purpose of purposes) {
