@@ -11,6 +11,7 @@ let stage = 'validate configuration';
 
 try {
   const config = loadConfig();
+  if (!config.reactionCookieSecret) console.warn('Blog reactions are disabled because REACTION_COOKIE_SECRET is missing.');
   stage = 'connect to MongoDB and prepare application indexes';
   database = createDatabase(config);
   await database.connect();
