@@ -1,6 +1,12 @@
 # Brinto.dev API
 
-Run the API with Node.js 24. From this folder, use `npm run dev` for local development or `npm start` with `NODE_ENV=production` for production.
+Run the API with Node.js 24. From this folder, use `npm run dev` for local development or `npm start` with `NODE_ENV=production` on a standalone server.
+
+For Vercel, use this backend folder as the project root and select the Express framework preset and Node.js 24. Vercel loads the default Express export in `app.js`. Leave `HOST` and `PORT` unset there. The function reuses a MongoDB client per warm instance and skips the standalone startup routine that creates application indexes. Better Auth manages its own indexes. Prepare required CMS indexes separately before accepting writes.
+
+Set `BETTER_AUTH_URL` to the public Netlify origin (for example, `https://brinto-swe.netlify.app`) as a plain URL. Keep the MongoDB URI, Better Auth secret, reactions secret, and ImgBB key in the Vercel backend environment. On Netlify, set `BACKEND_ORIGIN` to the Vercel production origin for build and runtime and keep client requests on the Netlify site's same-origin `/api` paths.
+
+After redeploying the backend, check `/api/health`, `/api/ready`, and `/api/auth/ok` directly on Vercel and through Netlify. If health works but readiness returns 503, check the Atlas connection settings and whether the database network access list allows the backend's egress. For runtime failures, use the active Vercel deployment's Runtime Logs while requesting the affected endpoint.
 
 Use `.env.example` as the configuration reference. Set `OWNER_EMAIL` to the email address you control, `MONGODB_URI` to the complete connection string, and `DB_NAME` to the database to use. If you need a new backend secret, generate one in a private terminal with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` and store it only in the backend environment. Use `MONGODB_TRANSACTIONS=true` on a replica set or sharded deployment. A standalone MongoDB can run the API with this flag set to `false`, but the offline owner provisioning command requires transactions.
 
