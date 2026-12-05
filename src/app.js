@@ -8,6 +8,8 @@ import { ownerMediaRoutes } from './media/images.js';
 import { reactionRoutes } from './blog/reactions.js';
 import { ownerProjectRoutes, publicProjectRoutes } from './projects/routes.js';
 import { educationRoutes } from './education.js';
+import { documentRoutes } from './documents.js';
+import { certificationRoutes } from './certifications/routes.js';
 import { profileRoutes, contactRoutes, messageRoutes } from './profile-contact.js';
 import { scientificArticleRoutes } from './scientific-articles/routes.js';
 import { experienceRoutes } from './experience/routes.js';
@@ -50,6 +52,10 @@ export function createApp({ config, database, auth, mediaFetch }) {
   admin.use('/education', educationRoutes(database.collections?.education, {
     owner: true, assets: database.collections?.mediaAssets,
   }));
+  admin.use('/certifications', certificationRoutes(database.collections?.certifications, {
+    owner: true, assets: database.collections?.mediaAssets,
+  }));
+  admin.use('/documents', documentRoutes(database.collections?.portfolioSettings, true));
   admin.use('/profile', profileRoutes(database.collections, true));
   admin.use('/messages', messageRoutes(database.collections?.messages));
   admin.use('/experience', experienceRoutes(database.collections?.experience, true));
@@ -65,6 +71,8 @@ export function createApp({ config, database, auth, mediaFetch }) {
   api.use('/scientific-articles', scientificArticleRoutes(database.collections?.scientificArticles));
 
   api.use('/education', educationRoutes(database.collections?.education));
+  api.use('/documents', documentRoutes(database.collections?.portfolioSettings));
+  api.use('/certifications', certificationRoutes(database.collections?.certifications));
 
   app.use('/api', api);
   app.use((_request, response) => response.status(404).json({ error: 'Not found' }));

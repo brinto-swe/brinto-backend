@@ -34,9 +34,46 @@ Successful uploads insert a `media_assets` record with `attachmentState: 'unatta
 
 ## Projects CMS rollout
 
-`node scripts/prepare-projects.js --dry-run` reports the project document count and slug index for the configured database without preparing any indexes. Creating a project requires a full unique `{ slug: 1 }` index. After explicit rollout approval, `node scripts/prepare-projects.js --apply-index` prepares that index and may create an empty `projects` collection. It inserts no project records.
+Run these commands from the backend directory using the normal MongoDB configuration. Project insertion requires the configured database to be `brinto-portfolio` and a transaction-capable Atlas deployment.
 
-For a future content migration, review the three original homepage entries in `portfolio-frontend/data/portfolio.ts` first. Map their titles, descriptions, technologies, primary and secondary categories, and bundled cover crop rectangles. Preserve their current ordering with explicit display order. Leave unavailable links empty and review the publication and featured flags before applying. Dry-run slug matching against the target database, then insert only approved missing slugs. Keep existing CMS entries and legacy browser storage intact.
+- `node scripts/prepare-projects.js --dry-run` is read-only. It reports the collection count and index status, validates the three approved source entries, and previews which documents are missing or already present.
+- `node scripts/prepare-projects.js --apply-index` prepares only the unique `{ slug: 1 }` index with simple collation. It may create an empty `projects` collection.
+- `node scripts/prepare-projects.js --apply` creates that index if needed and inserts only the missing approved documents in one transaction. Run this after production approval. There is no need to run `--apply-index` first.
+
+The content migration checks the approved source fingerprint, validates each record, and checks existing ObjectIds, slugs, content, and index definitions. A conflict or unrelated project stops the migration. Matching documents are skipped, and the script never updates or deletes documents. The index is created before the insert transaction and remains if insertion fails.
+
+After applying, review the inserted and skipped counts and the three verified slugs. Run `--dry-run` to confirm all three are present. Verify that `GET /api/projects` returns HTTP 200, `Cache-Control: no-store`, and BookNook, Smart Medical Image Diagnosis System with Explainable AI, and Famenoor Store in that order.
+
+## Certifications API
+
+The API uses the existing `certifications` collection and the same-origin `/api` rewrite. The Certifications Admin routes use the existing Better Auth owner session and trusted-origin check. All routes return `Cache-Control: no-store`.
+
+| Method and path | Result |
+| --- | --- |
+| `GET /api/certifications` | Published summaries as `{ items, page, limit, total }`. Supports `category`, `page` and `limit`, defaults to 12 per page, and sorts by `displayOrder`, featured first on ties, then ObjectId. |
+| `GET /api/certifications/:id` | Published `{ item }` with full description and any public verification link or opted-in credential ID. Invalid IDs and unavailable records return 404. |
+| `GET /api/admin/certifications` | Owner list with the same pagination envelope and collection-wide `countsByStatus`. Also supports `q` and `status`, defaults to 5 per page, and sorts by most recently updated. |
+| `GET /api/admin/certifications/:id` | Owner `{ item }` with an `ETag` for editing. |
+| `POST /api/admin/certifications` | Creates a draft and returns 201 with `{ item }` and `ETag`. A matching idempotent replay returns 200. |
+| `PATCH /api/admin/certifications/:id` | Updates allowlisted fields and returns the updated `{ item }` and `ETag`. |
+| `PATCH /api/admin/certifications/:id/status` | Accepts `{ status }` with `draft`, `published`, or `archived`. Publishing requires a title, issuer, category and a valid date combination. |
+| `DELETE /api/admin/certifications/:id` | Deletes one certificate and returns 204. It leaves media intact. |
+
+Title and issuer are required. Categories are `cloud`, `data`, `web-development`, `ai-ml`, `programming`, `cybersecurity`, `tools`, and `other`. A draft may omit its category. Optional fields are description, issue and expiration dates, credential ID, verification URL, and image. Dates use `YYYY-MM-DD`; send `null` to clear a date and an empty string to clear optional text. Credential IDs are private unless `showCredentialId` is explicitly true and are only returned on public detail. `featured` and `showCredentialId` default to false. `displayOrder` defaults to the next order (starting at zero and capped at 1,000,000). Explicit ordering accepts integers from -1,000,000 to 1,000,000.
+
+Upload only approved public previews using the existing `certification-thumbnail` purpose. To attach an image, supply `image: { assetId, altText? }`. Express reads metadata from an asset of that purpose owned by the session user. Omit `image` to keep the current association, or send `image: null` to remove it. Public images expose only `imageUrl`, `width`, `height`, `mimeType`, and `altText`. The API does not delete ImgBB images.
+
+For a create submission, send an `Idempotency-Key` such as a UUID and reuse it for retries with the same payload. A matching retry returns the existing record, and reuse with a different payload returns 409. Keys are scoped to the owner and retained for the life of that record. For updates, publication changes, and deletes, send the last returned `ETag` as `If-Match` to reject stale form edits with 409. The server also checks the record version atomically during mutations. Owner requests with invalid IDs return 400; field validation returns 422 with `fields`.
+
+No rollout index is created by startup. The automatic ObjectId index covers details, mutations, and keyed create retries. For a later approved rollout, consider `{ status: 1, displayOrder: 1, featured: -1, _id: 1 }` for the primary public listing. Evaluate query plans with representative volume before adding category-specific or Admin ordering indexes. Literal substring search does not use a standard ascending `searchText` index efficiently.
+
+## Resume and CV files
+
+The owner can save independent PDF files under `/admin/resume`. The existing `portfolio_settings` collection stores the two current PDFs and their publication flags. Each upload replaces only its selected document. New documents start hidden, and replacing an existing document retains its visibility. The system keeps the current file only.
+
+`GET /api/documents` returns enabled PDF metadata. `GET /api/documents/:kind/view` and `/download` use the current enabled file, with inline and attachment dispositions respectively. Owner-only equivalents under `/api/admin/documents` can access hidden files. Upload uses `PUT /api/admin/documents/:kind` with `Content-Type: application/pdf`, an encoded `X-Document-Filename`, and a maximum 1 MiB body. The JSON `PATCH` endpoint accepts `{ enabled }`, and `DELETE` removes the selected document. These routes use the existing owner and origin checks and send `Cache-Control: no-store`.
+
+Allow 1 MiB PDF request bodies through the production proxy. Choose only owner-reviewed public PDFs. Files saved by the previous local demo need to be selected again in Admin. There is no automatic production migration or external file provider.
 
 ## Provision the owner
 

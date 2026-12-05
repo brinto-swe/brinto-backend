@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { ObjectId } from 'mongodb';
-import { education } from '../../portfolio-frontend/data/portfolio.ts';
 import { loadConfig } from '../src/config.js';
 import { createDatabase } from '../src/database.js';
 
@@ -26,11 +25,11 @@ const approved = [
     current: false,
   },
 ];
-const candidates = education.map(({ institution, degree, current, description, duration }, displayOrder) => {
+const candidates = approved.map(({ degree, current, description }, displayOrder) => {
   const key = JSON.stringify([institution, degree]);
   const _id = new ObjectId(createHash('sha256').update(key).digest('hex').slice(0, 24));
   return { _id, institution, degree, current, ...(description !== undefined && { description }),
-    ...(duration !== undefined && { duration }), status: 'published', visibility: 'public', displayOrder };
+    status: 'published', visibility: 'public', displayOrder };
 });
 
 function matchesCandidate(row, candidate) {

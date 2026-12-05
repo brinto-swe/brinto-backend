@@ -5,31 +5,46 @@ import { ObjectId } from 'mongodb';
 import sharp from 'sharp';
 import { createApp } from '../src/app.js';
 
-test('owner uploads and persists transparent education logos without altering degree records or old assets', async (t) => {
+test('unified Education CRUD uses one collection, preserves legacy records and validates logo ownership', async (t) => {
   const origin = 'http://localhost:3000';
   const ownerEmail = 'owner@example.test';
-  const records = [
-    { _id: new ObjectId(), institution: 'Yangzhou University', degree: 'Master of Engineering', current: true, displayOrder: 0 },
+  const existing = [
+    { _id: new ObjectId(), institution: 'Yangzhou University', degree: 'Master of Engineering', current: true, displayOrder: 0, description: 'Research' },
     { _id: new ObjectId(), institution: 'Yangzhou University', degree: 'Bachelor of Engineering in Software Engineering', current: false, displayOrder: 1 },
-    { _id: new ObjectId(), institution: 'Private institution', degree: 'Private degree', status: 'draft' },
   ].map((record) => ({ status: 'published', visibility: 'public', ...record }));
-  const original = records.map((record) => ({ ...record }));
+  const draft = { _id: new ObjectId(), institution: 'Private', degree: 'Draft', status: 'draft', visibility: 'private', displayOrder: 2 };
+  const original = [...existing, draft];
+  const records = original.map((record) => ({ ...record }));
   const assets = [];
-  const matches = (record, filter) => Object.entries(filter).every(([key, value]) =>
-    value instanceof ObjectId ? value.equals(record[key]) : record[key] === value
-  );
+  const matches = (record, filter) => Object.entries(filter).every(([key, value]) => {
+    if (value instanceof ObjectId) return value.equals(record[key]);
+    if (value instanceof Date) return record[key]?.getTime() === value.getTime();
+    if (value?.$exists === false) return !Object.hasOwn(record, key);
+    return record[key] === value;
+  });
 
   const database = { collections: {
     education: {
       find(filter) {
         return { sort: () => ({ toArray: async () => records.filter((record) => matches(record, filter)) }) };
       },
+      async findOne(filter, options) {
+        const found = records.filter((record) => matches(record, filter));
+        return options?.sort ? found.sort((a, b) => b.displayOrder - a.displayOrder)[0] : found[0];
+      },
+      async insertOne(record) { records.push(record); },
       async findOneAndUpdate(filter, update) {
         const record = records.find((candidate) => matches(candidate, filter));
         if (!record) return null;
-        if (update.$set) Object.assign(record, update.$set);
-        if (update.$unset) delete record.logo;
+        Object.assign(record, update.$set);
+        for (const field of Object.keys(update.$unset ?? {})) delete record[field];
         return record;
+      },
+      async deleteOne(filter) {
+        const index = records.findIndex((record) => matches(record, filter));
+        if (index < 0) return { deletedCount: 0 };
+        records.splice(index, 1);
+        return { deletedCount: 1 };
       },
     },
     mediaAssets: {
@@ -57,49 +72,81 @@ test('owner uploads and persists transparent education logos without altering de
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const endpoint = `http://127.0.0.1:${server.address().port}/api`;
   const ownerHeaders = { Cookie: 'test=owner', Origin: origin };
-  const target = `/admin/education/${records[0]._id}/logo`;
-  const patch = (body, headers = ownerHeaders, path = target) => fetch(endpoint + path, {
-    method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  const ownerPath = '/admin/education';
+  const request = (method, path, body, headers = ownerHeaders) => fetch(endpoint + path, {
+    method, headers: { ...headers, ...(body && { 'Content-Type': 'application/json' }) },
+    ...(body && { body: JSON.stringify(body) }),
   });
-
-  assert.equal((await patch({ assetId: null }, {})).status, 401);
-  assert.equal((await patch({ assetId: null }, { ...ownerHeaders, Cookie: 'test=guest' })).status, 403);
-  assert.equal((await patch({ assetId: null }, { ...ownerHeaders, Origin: 'https://invalid.example' })).status, 403);
-  assert.equal((await patch({ assetId: null, degree: 'Injected' })).status, 400);
-  assert.equal((await patch({ assetId: null }, ownerHeaders, '/admin/education/invalid/logo')).status, 400);
-  assert.equal((await patch({ assetId: null }, ownerHeaders, `/admin/education/${records[2]._id}/logo`)).status, 404);
-  assert.equal((await patch({ assetId: new ObjectId().toHexString() })).status, 422);
-
-  for (const format of ['png', 'webp']) {
+  const list = async (owner = false) => {
+    const result = await request('GET', owner ? ownerPath : '/education');
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    return (await result.json()).items;
+  };
+  const uploadLogo = async (format) => {
     const bytes = await sharp({
       create: { width: 8, height: 4, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
     }).toFormat(format).toBuffer();
     const form = new FormData();
     form.set('purpose', 'education-logo');
     form.set('image', new Blob([bytes], { type: `image/${format}` }), `logo.${format}`);
-    const upload = await fetch(endpoint + '/admin/media/images', { method: 'POST', headers: ownerHeaders, body: form });
-    assert.equal(upload.status, 201);
-    const uploaded = await upload.json();
-    const save = await patch({ assetId: uploaded.assetId });
-    assert.equal(save.status, 200);
-    assert.equal(save.headers.get('cache-control'), 'no-store');
-    assert.deepEqual((await save.json()).item.logo, uploaded);
+    const result = await fetch(endpoint + '/admin/media/images', { method: 'POST', headers: ownerHeaders, body: form });
+    assert.equal(result.status, 201);
+    return result.json();
+  };
 
-    const reload = await fetch(endpoint + '/admin/education', { headers: ownerHeaders });
-    assert.deepEqual((await reload.json()).items[0].logo, uploaded);
-
-    const publicResponse = await fetch(endpoint + '/education');
-    assert.equal(publicResponse.headers.get('cache-control'), 'no-store');
-    const { items } = await publicResponse.json();
-    assert.deepEqual(items.map((item) => item.degree), original.slice(0, 2).map((item) => item.degree));
-    assert.deepEqual(items[0].logo, { imageUrl: uploaded.imageUrl, width: 8, height: 4 });
-    assert.equal(items[1].logo, null);
+  assert.equal((await list(true)).length, 3);
+  assert.equal((await list()).length, 2);
+  const input = { institution: 'Test University', degree: 'Test Degree', department: 'Engineering', start: '2024-01',
+    end: '2025-01', current: false, description: 'Test description', research: 'Test research' };
+  const originalPath = `${ownerPath}/${existing[0]._id}`;
+  for (const [method, path, body] of [['POST', ownerPath, input], ['PATCH', originalPath, input], ['DELETE', originalPath]]) {
+    assert.equal((await request(method, path, body, {})).status, 401);
+    assert.equal((await request(method, path, body, { ...ownerHeaders, Cookie: 'test=guest' })).status, 403);
+    assert.equal((await request(method, path, body, { ...ownerHeaders, Origin: 'https://invalid.example' })).status, 403);
   }
+  for (const changes of [{ institution: ' ' }, { degree: null }, { end: '2023-01' }, { start: '2024-13' },
+    { current: 'true' }, { current: true }, { research: 'x'.repeat(2001) }, { displayOrder: -4 },
+    { visibility: 'private' }, { logo: { imageUrl: 'https://example.test' } }, { assetId: 'invalid' }]) {
+    assert.equal((await request('POST', ownerPath, { ...input, ...changes })).status, 400);
+  }
+  assert.equal((await request('DELETE', `${ownerPath}/invalid`)).status, 400);
 
-  const removed = await patch({ assetId: null });
-  assert.equal(removed.status, 200);
-  assert.equal((await removed.json()).item.logo, null);
-  assert.equal((await (await fetch(endpoint + '/education')).json()).items[0].logo, null);
+  const unrelatedAsset = { _id: new ObjectId(), ownerId: 'someone-else', purpose: 'education-logo' };
+  assets.push(unrelatedAsset);
+  assert.equal((await request('POST', ownerPath, { ...input, assetId: unrelatedAsset._id.toHexString() })).status, 422);
+  const first = await uploadLogo('png');
+  const created = await request('POST', ownerPath, { ...input, assetId: first.assetId });
+  assert.equal(created.status, 201);
+  assert.equal(created.headers.get('cache-control'), 'no-store');
+  const { item } = await created.json();
+  const path = `${ownerPath}/${item.id}`;
+  assert.deepEqual(item.logo, first);
+  assert.equal(item.status, 'published');
+  assert.deepEqual((await list(true)).at(-1), item);
+  const publicItem = (await list()).at(-1);
+  assert.equal(publicItem.id, item.id);
+  assert.equal(publicItem.research, input.research);
+  assert.deepEqual(publicItem.logo, { imageUrl: first.imageUrl, width: 8, height: 4 });
+  assert.ok(!('status' in publicItem) && !('visibility' in publicItem));
+  assert.deepEqual(records.slice(0, 3), original);
+
+  const edit = await request('PATCH', path, { description: 'Edited', current: true });
+  assert.equal(edit.status, 200);
+  assert.equal((await edit.json()).item.description, 'Edited');
+  assert.equal((await list()).at(-1).end, '');
+  assert.deepEqual((await list(true)).at(-1).logo, first);
+
+  const second = await uploadLogo('webp');
+  assert.equal((await request('PATCH', path, { assetId: unrelatedAsset._id.toHexString() })).status, 422);
+  assert.equal((await request('PATCH', path, { assetId: second.assetId })).status, 200);
+  assert.deepEqual((await list(true)).at(-1).logo, second);
+  assert.equal((await request('PATCH', path, { assetId: null })).status, 200);
+  assert.equal((await list()).at(-1).logo, null);
+  assert.equal((await request('DELETE', path)).status, 204);
+  assert.equal((await request('DELETE', path)).status, 404);
+  assert.equal((await request('PATCH', path, { description: 'Another edit' })).status, 404);
+  assert.equal((await list()).length, 2);
   assert.deepEqual(records, original);
-  assert.equal(assets.length, 2);
+  assert.equal(assets.length, 3);
 });
